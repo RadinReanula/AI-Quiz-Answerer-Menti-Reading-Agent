@@ -1,0 +1,20 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Config (Optional: You can uncomment this if you don't want to commit config at all)
+# config.json
+
+# Image assets (Keep these if part of the repo, ignore if artifacts)
+# app_icon.png
+# app_icon.ico
+
+# VS Code
+.vscode/
+
+# System
+Thumbs.db
+Desktop.ini

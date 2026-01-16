@@ -1,0 +1,7 @@
+{
+    "api_key": "",
+    "auth_mode": "api_key",
+    "vertex_project_id": "",
+    "vertex_location": "us-central1",
+    "model_name": "gemini-2.5-flash"
+}

@@ -1,0 +1,5 @@
+customtkinter
+pytesseract
+google-genai
+Pillow
+mss
