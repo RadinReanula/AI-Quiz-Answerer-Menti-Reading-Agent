@@ -22,11 +22,13 @@ Messing over sudden hefty quizzes are over. Menti Reading Agent is a fast, light
     python -m venv venv
     .\venv\Scripts\activate
     pip install -r requirements.txt
+
+If you are running through powershell and if execution policies in your pc blocked the script activation when you typed ".\venv\Scripts\activate" then before excuting it again type "Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser"
     ```
 
 3.  **Run**:
     ```powershell
-    .\venv\Scripts\python main.py
+    python main.py
     ```
 
 ## Configuration
