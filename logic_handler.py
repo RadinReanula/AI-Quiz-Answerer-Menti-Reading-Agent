@@ -1,29 +1,58 @@
 import mss
 import pytesseract
-from google import genai
-from PIL import Image
+from PIL import Image, ImageEnhance
 import threading
 import time
 import utils
+from browser_capture import capture_browser_content
+
+MAX_RETRIES = 3
+
+# Lazy-loaded at first use (import takes ~16s)
+_genai = None
+
+def _get_genai():
+    """Lazy-import google.genai to avoid blocking app startup."""
+    global _genai
+    if _genai is None:
+        from google import genai
+        _genai = genai
+    return _genai
+
 
 class LogicHandler:
     def __init__(self):
         self.client = None
         self.config = utils.load_config()
+        self.tesseract_available = False
+        self._ready = False
+        self._init_callback = None
         
         # Setup Tesseract
         if utils.setup_tesseract():
+            self.tesseract_available = True
             print("Tesseract found.")
         else:
             print("Tesseract not found.")
 
+        # Configure AI client in background thread to not block UI
+        self._init_thread = threading.Thread(target=self._background_init, daemon=True)
+        self._init_thread.start()
+
+    def _background_init(self):
+        """Initialize genai client in background thread."""
         self.reconfigure()
+        self._ready = True
+        if self._init_callback:
+            self._init_callback()
 
     def reconfigure(self):
         self.config = utils.load_config()
         auth_mode = self.config.get("auth_mode", "api_key")
         
         try:
+            genai = _get_genai()
+            
             if auth_mode == "vertex_ai":
                 project = self.config.get("vertex_project_id")
                 location = self.config.get("vertex_location", "us-central1")
@@ -59,21 +88,11 @@ class LogicHandler:
             return ["Error: Client not configured"]
         
         try:
-            # Try to list models
-            # For google-genai, the method is client.models.list()
-            # It returns an iterable
             models = self.client.models.list()
-            
-            # Extract names. 
-            # On Vertex: 'publishers/google/models/gemini-1.5-flash'
-            # On AI Studio: 'models/gemini-1.5-flash'
             model_names = []
             for m in models:
-                # We want just the ID part ideally, or the full name if needed
-                # The name attribute usually has the full path
                 name = m.name
                 if "gemini" in name:
-                    # Clean up for display if it's a path
                     if "/" in name:
                         name = name.split("/")[-1]
                     model_names.append(name)
@@ -85,45 +104,105 @@ class LogicHandler:
     def capture_screen(self, bbox=None):
         with mss.mss() as sct:
             if bbox:
-                # Capture specific region
-                # bbox should be {'top': y, 'left': x, 'width': w, 'height': h}
                 sct_img = sct.grab(bbox)
             else:
-                # Capture the primary monitor
-                monitor = sct.monitors[1] # 0 is all, 1 is primary
+                monitor = sct.monitors[1]
                 sct_img = sct.grab(monitor)
             
             img = Image.frombytes("RGB", sct_img.size, sct_img.bgra, "raw", "BGRX")
             return img
 
+    def preprocess_image(self, img):
+        """
+        Preprocess image for faster and more accurate OCR:
+        - Convert to grayscale (removes color noise)
+        - Boost contrast (sharpens text edges)
+        - Downscale if too large (speed optimization)
+        """
+        img = img.convert("L")
+        img = ImageEnhance.Contrast(img).enhance(2.0)
+        
+        # Downscale very large captures for faster OCR
+        max_width = 2000
+        if img.width > max_width:
+            ratio = max_width / img.width
+            new_size = (max_width, int(img.height * ratio))
+            img = img.resize(new_size, Image.LANCZOS)
+        
+        return img
+
     def process_image(self, img):
+        """OCR with preprocessing and optimized Tesseract flags."""
+        if not self.tesseract_available:
+            return "Error: Tesseract OCR is not installed."
+        
         try:
-            text = pytesseract.image_to_string(img)
+            # Preprocess first
+            processed = self.preprocess_image(img)
+            
+            # --oem 1: LSTM-only (faster than default)
+            # --psm 6: Uniform block of text (ideal for quiz screenshots)
+            text = pytesseract.image_to_string(
+                processed, config="--oem 1 --psm 6"
+            )
             return text.strip()
         except Exception as e:
             return f"Error during OCR: {e}"
 
-    def get_ai_response(self, text):
+    def _build_prompt(self, text):
+        """Build AI prompt with optional language context."""
+        quiz_lang = self.config.get("quiz_language", "None (General)")
+        
+        if quiz_lang and quiz_lang != "None (General)":
+            lang_context = f"This quiz is based on {quiz_lang} programming. "
+        else:
+            lang_context = ""
+        
+        return f"{lang_context}this is a screenshot of a quiz. provide me the answer only for the main highligted and bolded question. ignore any other minor tab icons and text items if there're any within the screenshot. Question Text: {text}"
+
+    def get_ai_response_stream(self, text, callback):
+        """
+        Send text to Gemini with streaming response + retry logic.
+        Calls callback("partial", text) during streaming, callback("result", text) at end.
+        """
         if not self.client:
-            return "Error: AI Model not configured. Please set API/Vertex in Settings."
+            callback("result", "Error: AI Model not configured. Please set API/Vertex in Settings.")
+            return
         
         if not text:
-            return "Error: No text detected in screenshot."
+            callback("result", "Error: No text detected in screenshot.")
+            return
 
-        # Updated prompt as per user request
-        prompt = f"this is a screenshot of a quiz. provide me the answer only for the main highligted and bolded question. ignore any other minor tab icons and text items if there're any within the screenshot. Question Text: {text}"
+        prompt = self._build_prompt(text)
+        model_name = self.config.get("model_name", "gemini-2.5-flash")
         
-        try:
-            # Use configured model name, default to 'gemini-1.5-flash-001'
-            model_name = self.config.get("model_name", "gemini-1.5-flash-001")
-            
-            response = self.client.models.generate_content(
-                model=model_name, 
-                contents=prompt
-            )
-            return response.text.strip()
-        except Exception as e:
-            return f"AI Error: {e}"
+        last_error = None
+        for attempt in range(MAX_RETRIES):
+            try:
+                stream = self.client.models.generate_content_stream(
+                    model=model_name,
+                    contents=prompt
+                )
+                
+                full_text = ""
+                for chunk in stream:
+                    if chunk.text:
+                        full_text += chunk.text
+                        callback("partial", full_text)
+                
+                callback("result", full_text.strip() if full_text else "No response from AI.")
+                return  # Success — exit retry loop
+                
+            except Exception as e:
+                last_error = e
+                print(f"AI attempt {attempt + 1}/{MAX_RETRIES} failed: {e}")
+                if attempt < MAX_RETRIES - 1:
+                    wait = 1 * (attempt + 1)  # 1s, 2s backoff
+                    callback("status", f"Retrying AI ({attempt + 2}/{MAX_RETRIES})...")
+                    time.sleep(wait)
+        
+        # All retries exhausted
+        callback("result", f"AI Error after {MAX_RETRIES} attempts: {last_error}")
 
     def run_image_pipeline(self, img, callback):
         """
@@ -134,46 +213,46 @@ class LogicHandler:
             text = self.process_image(img)
             print(f"OCR Text: {text}")
             
-            if not text:
-                 callback("result", "No text detected.")
-                 return
+            if not text or text.startswith("Error"):
+                callback("result", text or "No text detected.")
+                return
 
             callback("status", "Querying AI...")
-            answer = self.get_ai_response(text)
-            
-            callback("result", answer)
+            self.get_ai_response_stream(text, callback)
 
-        thread = threading.Thread(target=_run)
+        thread = threading.Thread(target=_run, daemon=True)
         thread.start()
 
-    def run_pipeline(self, callback, bbox=None):
+    def run_pipeline(self, callback, bbox=None, mode="fullscreen"):
         """
         Runs the full pipeline: Capture -> OCR -> AI.
+        mode: 'browser', 'fullscreen', or 'region' (when bbox is provided)
         """
         def _run():
-            if bbox:
+            if mode == "browser":
+                callback("status", "Detecting Browser...")
+                img = capture_browser_content()
+                if img is None:
+                    callback("result", "No browser window found. Please open a browser with your quiz.")
+                    return
+            elif bbox:
                 callback("status", "Capturing Region...")
+                img = self.capture_screen(bbox)
             else:
                 callback("status", "Capturing Screen...")
-                
-            img = self.capture_screen(bbox)
+                img = self.capture_screen(bbox)
             
-            # Chain into image pipeline logic (but we are already in a thread here)
-            # So just call the logic directly or reuse the code. 
-            # Reusing code is better to avoid duplication.
-            
+            # Chain into OCR -> AI pipeline
             callback("status", "Processing Text (OCR)...")
             text = self.process_image(img)
             print(f"OCR Text: {text}")
             
-            if not text:
-                 callback("result", "No text detected.")
-                 return
+            if not text or text.startswith("Error"):
+                callback("result", text or "No text detected.")
+                return
 
             callback("status", "Querying AI...")
-            answer = self.get_ai_response(text)
-            
-            callback("result", answer)
+            self.get_ai_response_stream(text, callback)
 
-        thread = threading.Thread(target=_run)
+        thread = threading.Thread(target=_run, daemon=True)
         thread.start()

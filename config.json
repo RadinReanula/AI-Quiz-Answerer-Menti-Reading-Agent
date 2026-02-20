@@ -1,7 +1,8 @@
 {
-    "api_key": "",
+    "api_key": "AIzaSyC5IXxJGVfextaNiVFxiRyXtRczs81fZ_0",
     "auth_mode": "api_key",
     "vertex_project_id": "",
     "vertex_location": "us-central1",
-    "model_name": "gemini-2.5-flash"
+    "model_name": "gemini-2.5-flash",
+    "quiz_language": "None (General)"
 }
