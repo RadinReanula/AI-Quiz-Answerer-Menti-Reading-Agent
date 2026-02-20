@@ -2,18 +2,56 @@ import customtkinter as ctk
 import threading
 import webbrowser
 import os
+import time
+import ctypes
 from PIL import Image, ImageTk
 from logic_handler import LogicHandler
 from utils import setup_tesseract, load_config, save_config
 
-ctk.set_appearance_mode("System")
+# Global hotkey support
+try:
+    from pynput.keyboard import GlobalHotKeys
+    HOTKEYS_AVAILABLE = True
+except ImportError:
+    HOTKEYS_AVAILABLE = False
+    print("pynput not installed — global hotkeys disabled.")
+
+# Fix DPI scaling on Windows — must be called before any tkinter window
+try:
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)
+except Exception:
+    pass
+
+ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
+
+# Modern color palette
+COLORS = {
+    "bg_dark": "#0f0f13",
+    "bg_card": "#1a1a24",
+    "bg_card_light": "#22223a",
+    "accent_green": "#22c55e",
+    "accent_green_hover": "#16a34a",
+    "accent_red": "#ef4444",
+    "accent_red_hover": "#dc2626",
+    "accent_blue": "#3b82f6",
+    "accent_blue_hover": "#2563eb",
+    "accent_purple": "#a855f7",
+    "text_primary": "#f1f5f9",
+    "text_secondary": "#94a3b8",
+    "text_muted": "#64748b",
+    "border": "#2d2d44",
+    "settings_btn": "#334155",
+    "settings_hover": "#475569",
+}
+
 
 class SettingsDialog(ctk.CTkToplevel):
     def __init__(self, parent, logic):
         super().__init__(parent)
         self.title("Settings")
-        self.geometry("400x350")
+        self.geometry("420x500")
+        self.configure(fg_color=COLORS["bg_dark"])
         self.logic = logic
         
         # Ensure it stays on top of parent
@@ -23,36 +61,73 @@ class SettingsDialog(ctk.CTkToplevel):
         self.grab_set()
         
         # Auth Mode Switch
-        self.mode_label = ctk.CTkLabel(self, text="Authentication Mode:", font=("Arial", 14, "bold"))
-        self.mode_label.pack(pady=10)
+        self.mode_label = ctk.CTkLabel(
+            self, text="Authentication Mode", 
+            font=("Segoe UI", 14, "bold"), text_color=COLORS["text_primary"]
+        )
+        self.mode_label.pack(pady=(20, 10))
         
         self.mode_var = ctk.StringVar(value="api_key")
         
         self.mode_frame = ctk.CTkFrame(self, fg_color="transparent")
         self.mode_frame.pack(pady=5)
         
-        self.radio_api = ctk.CTkRadioButton(self.mode_frame, text="AI Studio (API Key)", variable=self.mode_var, value="api_key", command=self.update_fields)
+        self.radio_api = ctk.CTkRadioButton(
+            self.mode_frame, text="AI Studio (API Key)", 
+            variable=self.mode_var, value="api_key", command=self.update_fields,
+            font=("Segoe UI", 12), text_color=COLORS["text_secondary"],
+            fg_color=COLORS["accent_purple"], hover_color=COLORS["accent_blue"]
+        )
         self.radio_api.pack(side="left", padx=10)
-        self.radio_vertex = ctk.CTkRadioButton(self.mode_frame, text="Vertex AI", variable=self.mode_var, value="vertex_ai", command=self.update_fields)
+        self.radio_vertex = ctk.CTkRadioButton(
+            self.mode_frame, text="Vertex AI", 
+            variable=self.mode_var, value="vertex_ai", command=self.update_fields,
+            font=("Segoe UI", 12), text_color=COLORS["text_secondary"],
+            fg_color=COLORS["accent_purple"], hover_color=COLORS["accent_blue"]
+        )
         self.radio_vertex.pack(side="left", padx=10)
         
         # Fields
-        self.fields_frame = ctk.CTkFrame(self)
+        self.fields_frame = ctk.CTkFrame(self, fg_color=COLORS["bg_card"], corner_radius=12)
         self.fields_frame.pack(fill="both", expand=True, padx=20, pady=10)
         
         # API Key
-        self.api_key_label = ctk.CTkLabel(self.fields_frame, text="API Key:")
-        self.api_key_entry = ctk.CTkEntry(self.fields_frame, width=250)
+        self.api_key_label = ctk.CTkLabel(
+            self.fields_frame, text="API Key:", 
+            font=("Segoe UI", 12), text_color=COLORS["text_secondary"]
+        )
+        self.api_key_entry = ctk.CTkEntry(
+            self.fields_frame, width=280, 
+            font=("Segoe UI", 12), corner_radius=8,
+            fg_color=COLORS["bg_card_light"], border_color=COLORS["border"]
+        )
         
         # Vertex Fields
-        self.project_label = ctk.CTkLabel(self.fields_frame, text="Google Cloud Project ID:")
-        self.project_entry = ctk.CTkEntry(self.fields_frame, width=250)
+        self.project_label = ctk.CTkLabel(
+            self.fields_frame, text="Google Cloud Project ID:", 
+            font=("Segoe UI", 12), text_color=COLORS["text_secondary"]
+        )
+        self.project_entry = ctk.CTkEntry(
+            self.fields_frame, width=280,
+            font=("Segoe UI", 12), corner_radius=8,
+            fg_color=COLORS["bg_card_light"], border_color=COLORS["border"]
+        )
         
-        self.location_label = ctk.CTkLabel(self.fields_frame, text="Location (e.g. us-central1):")
-        self.location_entry = ctk.CTkEntry(self.fields_frame, width=250)
+        self.location_label = ctk.CTkLabel(
+            self.fields_frame, text="Location (e.g. us-central1):", 
+            font=("Segoe UI", 12), text_color=COLORS["text_secondary"]
+        )
+        self.location_entry = ctk.CTkEntry(
+            self.fields_frame, width=280,
+            font=("Segoe UI", 12), corner_radius=8,
+            fg_color=COLORS["bg_card_light"], border_color=COLORS["border"]
+        )
         
         # Model Name (Shared)
-        self.model_label = ctk.CTkLabel(self.fields_frame, text="Model Name:")
+        self.model_label = ctk.CTkLabel(
+            self.fields_frame, text="Model Name:", 
+            font=("Segoe UI", 12), text_color=COLORS["text_secondary"]
+        )
         
         # ComboBox for Model Selection
         self.model_values = [
@@ -64,9 +139,49 @@ class SettingsDialog(ctk.CTkToplevel):
             "gemini-1.5-flash",
             "gemini-1.5-pro"
         ]
-        self.model_combo = ctk.CTkComboBox(self.fields_frame, values=self.model_values, width=250)
+        self.model_combo = ctk.CTkComboBox(
+            self.fields_frame, values=self.model_values, width=280,
+            font=("Segoe UI", 12), corner_radius=8,
+            fg_color=COLORS["bg_card_light"], border_color=COLORS["border"],
+            button_color=COLORS["accent_purple"]
+        )
         
-        self.list_models_btn = ctk.CTkButton(self.fields_frame, text="Check Available Models", command=self.check_models, fg_color="gray", width=200)
+        self.list_models_btn = ctk.CTkButton(
+            self.fields_frame, text="Check Available Models", 
+            command=self.check_models, 
+            fg_color=COLORS["settings_btn"], hover_color=COLORS["settings_hover"],
+            width=200, corner_radius=8, font=("Segoe UI", 12)
+        )
+        
+        # Quiz Language Selector
+        self.lang_label = ctk.CTkLabel(
+            self.fields_frame, text="Quiz Language:",
+            font=("Segoe UI", 12), text_color=COLORS["text_secondary"]
+        )
+        self.lang_values = [
+            "None (General)", "Java", "Python", "C", "C++", "C#",
+            "JavaScript", "TypeScript", "HTML/CSS", "SQL", "PHP",
+            "Kotlin", "Swift", "Dart", "R", "Ruby", "Go", "Rust",
+            "MATLAB", "Assembly", "Other"
+        ]
+        self.lang_combo = ctk.CTkComboBox(
+            self.fields_frame, values=self.lang_values, width=280,
+            font=("Segoe UI", 12), corner_radius=8,
+            fg_color=COLORS["bg_card_light"], border_color=COLORS["border"],
+            button_color=COLORS["accent_purple"]
+        )
+        
+        # Custom language entry (shown when "Other" is selected)
+        self.custom_lang_label = ctk.CTkLabel(
+            self.fields_frame, text="Custom Language:",
+            font=("Segoe UI", 12), text_color=COLORS["text_secondary"]
+        )
+        self.custom_lang_entry = ctk.CTkEntry(
+            self.fields_frame, width=280, placeholder_text="e.g. Haskell, Perl...",
+            font=("Segoe UI", 12), corner_radius=8,
+            fg_color=COLORS["bg_card_light"], border_color=COLORS["border"]
+        )
+        self.lang_combo.configure(command=self._on_lang_change)
         
         # Load current config
         config = self.logic.config
@@ -79,8 +194,20 @@ class SettingsDialog(ctk.CTkToplevel):
         current_model = config.get("model_name", "gemini-2.5-flash")
         self.model_combo.set(current_model)
         
-        self.save_btn = ctk.CTkButton(self, text="Save & Close", command=self.save)
-        self.save_btn.pack(pady=10)
+        # Set Language
+        current_lang = config.get("quiz_language", "None (General)")
+        if current_lang in self.lang_values:
+            self.lang_combo.set(current_lang)
+        else:
+            self.lang_combo.set("Other")
+            self.custom_lang_entry.insert(0, current_lang)
+        
+        self.save_btn = ctk.CTkButton(
+            self, text="Save & Close", command=self.save,
+            fg_color=COLORS["accent_green"], hover_color=COLORS["accent_green_hover"],
+            font=("Segoe UI", 13, "bold"), corner_radius=10, height=38
+        )
+        self.save_btn.pack(pady=12)
         
         self.update_fields()
 
@@ -98,14 +225,19 @@ class SettingsDialog(ctk.CTkToplevel):
         list_str = "\n".join(models)
         dialog = ctk.CTkToplevel(self)
         dialog.title("Available Models")
-        dialog.geometry("300x400")
+        dialog.geometry("340x420")
+        dialog.configure(fg_color=COLORS["bg_dark"])
         dialog.attributes("-topmost", True)
         dialog.lift()
         dialog.focus_force()
         dialog.grab_set()
         
-        textbox = ctk.CTkTextbox(dialog)
-        textbox.pack(fill="both", expand=True, padx=10, pady=10)
+        textbox = ctk.CTkTextbox(
+            dialog, font=("Segoe UI", 12),
+            fg_color=COLORS["bg_card"], corner_radius=10,
+            text_color=COLORS["text_primary"]
+        )
+        textbox.pack(fill="both", expand=True, padx=12, pady=12)
         textbox.insert("0.0", list_str)
         textbox.configure(state="disabled")
 
@@ -115,35 +247,59 @@ class SettingsDialog(ctk.CTkToplevel):
             
         mode = self.mode_var.get()
         if mode == "api_key":
-            self.api_key_label.pack(pady=(10, 0))
+            self.api_key_label.pack(pady=(12, 0))
             self.api_key_entry.pack(pady=(5, 10))
         else:
-            self.project_label.pack(pady=(10, 0))
+            self.project_label.pack(pady=(12, 0))
             self.project_entry.pack(pady=(5, 10))
-            self.location_label.pack(pady=(10, 0))
+            self.location_label.pack(pady=(12, 0))
             self.location_entry.pack(pady=(5, 10))
             
-        self.model_label.pack(pady=(10, 0))
+        self.model_label.pack(pady=(12, 0))
         self.model_combo.pack(pady=(5, 5))
-        self.list_models_btn.pack(pady=(5, 10))
+        self.list_models_btn.pack(pady=(5, 8))
+        
+        # Language selector (always visible)
+        self.lang_label.pack(pady=(8, 0))
+        self.lang_combo.pack(pady=(5, 5))
+        
+        # Show custom entry only when "Other" is selected
+        if self.lang_combo.get() == "Other":
+            self.custom_lang_label.pack(pady=(4, 0))
+            self.custom_lang_entry.pack(pady=(4, 8))
+        else:
+            self.custom_lang_label.pack_forget()
+            self.custom_lang_entry.pack_forget()
+
+    def _on_lang_change(self, value):
+        """Show/hide custom language entry based on selection."""
+        self.update_fields()
 
     def save(self):
+        # Determine the language value
+        lang = self.lang_combo.get()
+        if lang == "Other":
+            lang = self.custom_lang_entry.get().strip() or "None (General)"
+        
         new_config = {
             "auth_mode": self.mode_var.get(),
             "api_key": self.api_key_entry.get().strip(),
             "vertex_project_id": self.project_entry.get().strip(),
             "vertex_location": self.location_entry.get().strip(),
-            "model_name": self.model_combo.get().strip() or "gemini-2.5-flash"
+            "model_name": self.model_combo.get().strip() or "gemini-2.5-flash",
+            "quiz_language": lang
         }
         if self.logic.update_config(new_config):
             self.destroy()
+
 
 class AboutDialog(ctk.CTkToplevel):
     def __init__(self, parent):
         super().__init__(parent)
         self.title("About")
-        self.geometry("300x400")
+        self.geometry("320x420")
         self.resizable(False, False)
+        self.configure(fg_color=COLORS["bg_dark"])
 
         # Ensure it stays on top of parent
         self.attributes("-topmost", True)
@@ -156,53 +312,83 @@ class AboutDialog(ctk.CTkToplevel):
         if os.path.exists("app_icon.png"):
             try:
                 pil_img = Image.open("app_icon.png")
-                self.icon_image = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(100, 100))
+                self.icon_image = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(90, 90))
             except Exception as e:
                 print(f"Failed to load icon: {e}")
 
         # UI Elements
         if self.icon_image:
             self.icon_label = ctk.CTkLabel(self, text="", image=self.icon_image)
-            self.icon_label.pack(pady=(20, 10))
+            self.icon_label.pack(pady=(24, 8))
             
-        self.title_label = ctk.CTkLabel(self, text="Menti Reading Agent", font=("Arial", 18, "bold"))
+        self.title_label = ctk.CTkLabel(
+            self, text="Menti Reading Agent", 
+            font=("Segoe UI", 20, "bold"), text_color=COLORS["text_primary"]
+        )
         self.title_label.pack(pady=5)
         
-        self.desc_label = ctk.CTkLabel(self, text="A lightweight AI-powered\nquiz reading assistant.", font=("Arial", 12))
+        self.desc_label = ctk.CTkLabel(
+            self, text="A lightweight AI-powered\nquiz reading assistant.", 
+            font=("Segoe UI", 12), text_color=COLORS["text_secondary"]
+        )
         self.desc_label.pack(pady=5)
         
-        self.creator_label = ctk.CTkLabel(self, text="Created by: Radin Reanula", font=("Arial", 12, "bold"))
+        self.creator_label = ctk.CTkLabel(
+            self, text="Created by: Radin Reanula", 
+            font=("Segoe UI", 12, "bold"), text_color=COLORS["text_muted"]
+        )
         self.creator_label.pack(pady=(20, 5))
         
         # Links
         self.linkedin_btn = ctk.CTkButton(
-            self, text="LinkedIn Profile", fg_color="#0077b5", hover_color="#006097",
+            self, text="LinkedIn Profile", 
+            fg_color="#0077b5", hover_color="#006097",
+            font=("Segoe UI", 12), corner_radius=8, height=34,
             command=lambda: webbrowser.open("https://www.linkedin.com/in/radinreanula")
         )
         self.linkedin_btn.pack(pady=5)
         
         self.github_btn = ctk.CTkButton(
-            self, text="GitHub Profile", fg_color="#333", hover_color="#1f1f1f",
+            self, text="GitHub Profile", 
+            fg_color="#333", hover_color="#1f1f1f",
+            font=("Segoe UI", 12), corner_radius=8, height=34,
             command=lambda: webbrowser.open("https://github.com/RadinReanula")
         )
         self.github_btn.pack(pady=5)
         
-        self.close_btn = ctk.CTkButton(self, text="Close", command=self.destroy, fg_color="gray")
-        self.close_btn.pack(pady=(20, 10))
+        self.close_btn = ctk.CTkButton(
+            self, text="Close", command=self.destroy, 
+            fg_color=COLORS["settings_btn"], hover_color=COLORS["settings_hover"],
+            font=("Segoe UI", 12), corner_radius=8, height=34
+        )
+        self.close_btn.pack(pady=(16, 12))
 
-class SnipOverlay(ctk.CTkToplevel):
+
+class SnipOverlay:
+    """Full-screen overlay for region selection using raw tkinter for reliable full-screen coverage."""
+    
     def __init__(self, parent, on_complete):
-        super().__init__(parent)
+        import tkinter as tk
+        
         self.on_complete = on_complete
+        self.window = tk.Toplevel(parent)
         
-        # Full screen, transparent, topmost
-        self.attributes("-fullscreen", True)
-        self.attributes("-alpha", 0.5) 
-        self.attributes("-topmost", True)
-        self.config(cursor="cross")
+        # Get full screen dimensions
+        screen_w = self.window.winfo_screenwidth()
+        screen_h = self.window.winfo_screenheight()
         
-        # Canvas for drawing
-        self.canvas = ctk.CTkCanvas(self, cursor="cross", bg="grey15", highlightthickness=0)
+        # Remove window decorations and cover the entire screen
+        self.window.overrideredirect(True)
+        self.window.geometry(f"{screen_w}x{screen_h}+0+0")
+        self.window.attributes("-topmost", True)
+        self.window.attributes("-alpha", 0.3)
+        self.window.configure(cursor="cross")
+        
+        # Raw tkinter Canvas for reliable full-screen coverage
+        self.canvas = tk.Canvas(
+            self.window, cursor="cross", bg="grey15", 
+            highlightthickness=0, width=screen_w, height=screen_h
+        )
         self.canvas.pack(fill="both", expand=True)
         
         self.start_x = None
@@ -212,7 +398,11 @@ class SnipOverlay(ctk.CTkToplevel):
         self.canvas.bind("<ButtonPress-1>", self.on_press)
         self.canvas.bind("<B1-Motion>", self.on_drag)
         self.canvas.bind("<ButtonRelease-1>", self.on_release)
-        self.bind("<Escape>", lambda e: self.destroy())
+        self.window.bind("<Escape>", lambda e: self.destroy())
+        
+        # Force focus
+        self.window.focus_force()
+        self.window.lift()
 
     def on_press(self, event):
         self.start_x = event.x
@@ -242,28 +432,29 @@ class SnipOverlay(ctk.CTkToplevel):
         self.destroy()
         
         if width > 5 and height > 5:
-            # bbox for mss: (top, left, width, height) is weird in mss
-            # mss expects: {'top': t, 'left': l, 'width': w, 'height': h}
             self.on_complete({'top': top, 'left': left, 'width': width, 'height': height})
+
+    def destroy(self):
+        self.window.destroy()
+
 
 class MentiReaderApp(ctk.CTk):
     def __init__(self):
         super().__init__()
 
         self.title("Menti Reader")
-        self.geometry("350x500") 
+        self.geometry("380x560") 
+        self.configure(fg_color=COLORS["bg_dark"])
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(2, weight=1)
+        self.grid_rowconfigure(3, weight=1)
 
         # Set App Icon
-        # On Windows, iconbitmap is required for the title bar icon
         if os.path.exists("app_icon.ico"):
             try:
                 self.iconbitmap("app_icon.ico")
             except Exception as e:
                 print(f"Failed to set app icon (ico): {e}")
         elif os.path.exists("app_icon.png"):
-             # Fallback for non-Windows or if ico missing
             try:
                 icon_img = Image.open("app_icon.png")
                 self.iconphoto(False, ImageTk.PhotoImage(icon_img))
@@ -272,82 +463,186 @@ class MentiReaderApp(ctk.CTk):
 
         self.logic = LogicHandler()
         
-        # Top Frame for controls
-        self.top_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.top_frame.grid(row=0, column=0, padx=10, pady=(10, 0), sticky="ew")
-        
-        self.always_on_top_var = ctk.BooleanVar(value=True)
-        self.always_on_top_check = ctk.CTkCheckBox(
-            self.top_frame, 
-            text="Always on Top", 
-            variable=self.always_on_top_var,
-            command=self.toggle_always_on_top
+        # ─── Header Frame ───
+        self.header_frame = ctk.CTkFrame(
+            self, fg_color=COLORS["bg_card"], corner_radius=12, height=50
         )
-        self.always_on_top_check.pack(side="left")
+        self.header_frame.grid(row=0, column=0, padx=12, pady=(12, 0), sticky="ew")
+        self.header_frame.grid_propagate(False)
         
-        # Right side buttons frame
-        self.top_btn_frame = ctk.CTkFrame(self.top_frame, fg_color="transparent")
-        self.top_btn_frame.pack(side="right")
+        # App title in header
+        self.app_title = ctk.CTkLabel(
+            self.header_frame, text="⚡ Menti Reader", 
+            font=("Segoe UI", 16, "bold"), text_color=COLORS["text_primary"]
+        )
+        self.app_title.pack(side="left", padx=14)
         
-        # Swapped order: Pack About first (RIGHTMOST), then Settings (LEFT OF ABOUT)
+        # Always on Top toggle
+        self.always_on_top_var = ctk.BooleanVar(value=True)
+        self.always_on_top_check = ctk.CTkSwitch(
+            self.header_frame, 
+            text="Pin", 
+            variable=self.always_on_top_var,
+            command=self.toggle_always_on_top,
+            font=("Segoe UI", 11), text_color=COLORS["text_muted"],
+            progress_color=COLORS["accent_purple"],
+            button_color=COLORS["text_secondary"],
+            fg_color=COLORS["border"],
+            width=40
+        )
+        self.always_on_top_check.pack(side="right", padx=(0, 12))
+        
+        # Header buttons
         self.about_btn = ctk.CTkButton(
-            self.top_btn_frame, 
-            text="About", 
-            width=50, 
-            fg_color="#555", 
-            hover_color="#333",
+            self.header_frame, text="ℹ", width=32, height=32,
+            fg_color="transparent", hover_color=COLORS["bg_card_light"],
+            font=("Segoe UI", 14), corner_radius=8,
             command=self.open_about
         )
-        self.about_btn.pack(side="right", padx=5)
+        self.about_btn.pack(side="right", padx=2)
         
         self.settings_btn = ctk.CTkButton(
-            self.top_btn_frame, 
-            text="Settings", 
-            width=60, 
+            self.header_frame, text="⚙", width=32, height=32,
+            fg_color="transparent", hover_color=COLORS["bg_card_light"],
+            font=("Segoe UI", 14), corner_radius=8,
             command=self.open_settings
         )
-        self.settings_btn.pack(side="right", padx=0)
+        self.settings_btn.pack(side="right", padx=2)
         
-        # Buttons Frame
-        self.btn_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.btn_frame.grid(row=1, column=0, padx=20, pady=20, sticky="ew")
-        self.btn_frame.grid_columnconfigure((0, 1), weight=1)
+        # ─── Capture Buttons Section ───
+        self.btn_section_label = ctk.CTkLabel(
+            self, text="CAPTURE MODE", 
+            font=("Segoe UI", 10, "bold"), text_color=COLORS["text_muted"],
+            anchor="w"
+        )
+        self.btn_section_label.grid(row=1, column=0, padx=18, pady=(14, 4), sticky="w")
         
-        # Capture Button
+        self.btn_frame = ctk.CTkFrame(
+            self, fg_color=COLORS["bg_card"], corner_radius=12
+        )
+        self.btn_frame.grid(row=2, column=0, padx=12, pady=(0, 8), sticky="ew")
+        self.btn_frame.grid_columnconfigure((0, 1, 2), weight=1)
+        
+        # BROWSER ONLY — Primary action (green, prominent)
+        self.browser_btn = ctk.CTkButton(
+            self.btn_frame, 
+            text="BROWSER\nONLY", 
+            font=("Segoe UI", 12, "bold"), 
+            height=58, 
+            fg_color=COLORS["accent_green"], 
+            hover_color=COLORS["accent_green_hover"],
+            corner_radius=10,
+            command=self.start_browser_capture
+        )
+        self.browser_btn.grid(row=0, column=0, padx=(10, 4), pady=10, sticky="ew")
+        
+        # FULL SCREEN — Secondary
         self.capture_btn = ctk.CTkButton(
             self.btn_frame, 
-            text="FULL SCREEN", 
-            font=("Arial", 16, "bold"), 
-            height=50, 
-            fg_color="#E04F5F", 
-            hover_color="#C03947",
+            text="FULL\nSCREEN", 
+            font=("Segoe UI", 12, "bold"), 
+            height=58, 
+            fg_color=COLORS["accent_red"], 
+            hover_color=COLORS["accent_red_hover"],
+            corner_radius=10,
             command=self.start_capture
         )
-        self.capture_btn.grid(row=0, column=0, padx=(0, 5), sticky="ew")
+        self.capture_btn.grid(row=0, column=1, padx=4, pady=10, sticky="ew")
         
-        # Region Button
+        # SELECT AREA — Secondary
         self.region_btn = ctk.CTkButton(
             self.btn_frame, 
-            text="SELECT AREA", 
-            font=("Arial", 16, "bold"), 
-            height=50, 
-            fg_color="#3B8ED0", 
-            hover_color="#1F6AA5",
+            text="SELECT\nAREA", 
+            font=("Segoe UI", 12, "bold"), 
+            height=58, 
+            fg_color=COLORS["accent_blue"], 
+            hover_color=COLORS["accent_blue_hover"],
+            corner_radius=10,
             command=self.start_region_selection
         )
-        self.region_btn.grid(row=0, column=1, padx=(5, 0), sticky="ew")
+        self.region_btn.grid(row=0, column=2, padx=(4, 10), pady=10, sticky="ew")
         
-        # Response Area
-        self.response_textbox = ctk.CTkTextbox(self, font=("Arial", 16))
-        self.response_textbox.grid(row=2, column=0, padx=10, pady=(0, 10), sticky="nsew")
+        # ─── Response Area ───
+        self.response_frame = ctk.CTkFrame(
+            self, fg_color=COLORS["bg_card"], corner_radius=12
+        )
+        self.response_frame.grid(row=3, column=0, padx=12, pady=(0, 8), sticky="nsew")
+        self.response_frame.grid_rowconfigure(1, weight=1)
+        self.response_frame.grid_columnconfigure(0, weight=1)
         
-        self.status_label = ctk.CTkLabel(self, text="Ready", text_color="gray")
-        self.status_label.grid(row=3, column=0, pady=5)
+        self.response_header = ctk.CTkFrame(
+            self.response_frame, fg_color="transparent"
+        )
+        self.response_header.grid(row=0, column=0, padx=14, pady=(10, 0), sticky="ew")
+        
+        self.response_label = ctk.CTkLabel(
+            self.response_header, text="AI RESPONSE",
+            font=("Segoe UI", 10, "bold"), text_color=COLORS["text_muted"],
+            anchor="w"
+        )
+        self.response_label.pack(side="left")
+        
+        self.time_label = ctk.CTkLabel(
+            self.response_header, text="",
+            font=("Segoe UI", 10), text_color=COLORS["text_muted"],
+            anchor="e"
+        )
+        self.time_label.pack(side="right")
+        
+        # Track timing
+        self.capture_start_time = None
+        
+        self.response_textbox = ctk.CTkTextbox(
+            self.response_frame, 
+            font=("Segoe UI", 14),
+            fg_color=COLORS["bg_card_light"], 
+            corner_radius=10,
+            text_color=COLORS["text_primary"],
+            border_width=1,
+            border_color=COLORS["border"]
+        )
+        self.response_textbox.grid(row=1, column=0, padx=10, pady=(6, 10), sticky="nsew")
+        
+        # ─── Status Bar ───
+        self.status_frame = ctk.CTkFrame(
+            self, fg_color=COLORS["bg_card"], corner_radius=10, height=36
+        )
+        self.status_frame.grid(row=4, column=0, padx=12, pady=(0, 12), sticky="ew")
+        self.status_frame.grid_propagate(False)
+        
+        self.status_dot = ctk.CTkLabel(
+            self.status_frame, text="●", 
+            font=("Segoe UI", 10), text_color=COLORS["accent_green"],
+            width=20
+        )
+        self.status_dot.pack(side="left", padx=(12, 4))
+        
+        self.status_label = ctk.CTkLabel(
+            self.status_frame, text="Ready", 
+            font=("Segoe UI", 11), text_color=COLORS["text_secondary"],
+            anchor="w"
+        )
+        self.status_label.pack(side="left", fill="x", expand=True)
         
         self.toggle_always_on_top()
         
-        # Check configuration
-        if not self.logic.client:
+        # Tesseract fallback — disable buttons if not available
+        if not self.logic.tesseract_available:
+            self._disable_buttons()
+            self.update_status("Tesseract OCR not found! Install it to enable capture.")
+        else:
+            # Show loading status while genai initializes in background
+            self.update_status("Loading AI engine...")
+            self.logic._init_callback = lambda: self.after(0, self._on_ai_ready)
+        
+        # Setup global hotkeys
+        self._setup_global_hotkeys()
+
+    def _on_ai_ready(self):
+        """Called when genai finishes loading in background."""
+        if self.logic.client:
+            self.update_status("Ready")
+        else:
             self.update_status("Please configure API/Vertex in Settings!")
 
     def toggle_always_on_top(self):
@@ -361,31 +656,84 @@ class MentiReaderApp(ctk.CTk):
 
     def update_status(self, text):
         self.status_label.configure(text=text)
+        # Update status dot color based on state
+        if "error" in text.lower() or "not found" in text.lower() or "no " in text.lower():
+            self.status_dot.configure(text_color=COLORS["accent_red"])
+        elif "ready" in text.lower() or "done" in text.lower():
+            self.status_dot.configure(text_color=COLORS["accent_green"])
+        else:
+            self.status_dot.configure(text_color=COLORS["accent_blue"])
 
     def display_result(self, text):
         self.response_textbox.delete("0.0", "end")
         self.response_textbox.insert("0.0", text)
 
+    def _thread_safe_callback(self, step, data):
+        """Route callback to main thread for thread-safe UI updates."""
+        self.after(0, lambda s=step, d=data: self.pipeline_callback(s, d))
+
     def pipeline_callback(self, step, data):
         """
-        Callback from LogicHandler.
-        Step can be 'status' or 'result'.
+        Callback from LogicHandler (always runs on main thread via _thread_safe_callback).
+        Steps: 'status', 'partial' (streaming), 'result'.
         """
         if step == 'status':
             self.update_status(data)
+        elif step == 'partial':
+            # Streaming: update response text progressively
+            self.display_result(data)
         elif step == 'result':
+            # Calculate and display elapsed time
+            if self.capture_start_time:
+                elapsed = time.time() - self.capture_start_time
+                self.time_label.configure(text=f"\u23f1 {elapsed:.1f}s")
+                self.capture_start_time = None
+            
             self.update_status("Done")
             self.display_result(data)
-            self.capture_btn.configure(state="normal")
-            self.region_btn.configure(state="normal")
+            self._enable_buttons()
             
             # Restore window if it was hidden
             self.deiconify()
 
-    def start_capture(self):
+    def _disable_buttons(self):
+        """Disable all capture buttons during processing."""
+        self.browser_btn.configure(state="disabled")
         self.capture_btn.configure(state="disabled")
         self.region_btn.configure(state="disabled")
-        self.status_label.configure(text="Capturing...")
+
+    def _enable_buttons(self):
+        """Re-enable all capture buttons."""
+        self.browser_btn.configure(state="normal")
+        self.capture_btn.configure(state="normal")
+        self.region_btn.configure(state="normal")
+
+    def start_browser_capture(self):
+        """Browser-only capture: detect browser → capture client area → OCR → AI."""
+        self.capture_start_time = time.time()
+        self.time_label.configure(text="")
+        self._disable_buttons()
+        self.update_status("Detecting browser...")
+        
+        # Hide window to avoid capturing it
+        self.withdraw()
+        
+        # Wait a bit for window to disappear, then capture
+        self.after(200, self.perform_browser_capture)
+
+    def perform_browser_capture(self):
+        """Execute browser capture pipeline."""
+        # Restore window so user sees progress
+        self.deiconify()
+        
+        # Run the browser pipeline in a thread  
+        self.logic.run_pipeline(self._thread_safe_callback, mode="browser")
+
+    def start_capture(self):
+        self.capture_start_time = time.time()
+        self.time_label.configure(text="")
+        self._disable_buttons()
+        self.update_status("Capturing...")
         
         # Hide window to avoid capturing it
         self.withdraw()
@@ -400,15 +748,14 @@ class MentiReaderApp(ctk.CTk):
         except Exception as e:
             self.deiconify()
             self.update_status(f"Capture Error: {e}")
-            self.capture_btn.configure(state="normal")
-            self.region_btn.configure(state="normal")
+            self._enable_buttons()
             return
 
         # Restore window immediately so user sees "Processing..."
         self.deiconify()
         
         # Run the rest of the pipeline in a thread
-        self.logic.run_image_pipeline(img, self.pipeline_callback)
+        self.logic.run_image_pipeline(img, self._thread_safe_callback)
         
     def start_region_selection(self):
         # Hide main window to get out of the way
@@ -419,12 +766,40 @@ class MentiReaderApp(ctk.CTk):
         
     def on_region_selected(self, bbox):
         if bbox:
-            self.capture_btn.configure(state="disabled")
-            self.region_btn.configure(state="disabled")
-            self.logic.run_pipeline(self.pipeline_callback, bbox=bbox)
+            self.capture_start_time = time.time()
+            self.time_label.configure(text="")
+            self._disable_buttons()
+            self.logic.run_pipeline(self._thread_safe_callback, bbox=bbox)
             # Window will be restored by callback
         else:
             self.deiconify()
+
+    def _setup_global_hotkeys(self):
+        """Register system-wide keyboard shortcuts."""
+        if not HOTKEYS_AVAILABLE:
+            return
+        
+        def on_browser():
+            self.after(0, self.start_browser_capture)
+        
+        def on_fullscreen():
+            self.after(0, self.start_capture)
+        
+        def on_area():
+            self.after(0, self.start_region_selection)
+        
+        try:
+            self.hotkeys = GlobalHotKeys({
+                '<ctrl>+<shift>+b': on_browser,
+                '<ctrl>+<shift>+f': on_fullscreen,
+                '<ctrl>+<shift>+a': on_area,
+            })
+            self.hotkeys.daemon = True
+            self.hotkeys.start()
+            print("Global hotkeys registered: Ctrl+Shift+B/F/A")
+        except Exception as e:
+            print(f"Could not register global hotkeys: {e}")
+
 
 if __name__ == "__main__":
     app = MentiReaderApp()
